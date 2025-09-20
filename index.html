@@ -1,0 +1,178 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Bi-Coin (works with id OR email)</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+  body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:18px;}
+  .card{border:1px solid #ddd;border-radius:8px;padding:12px;margin:10px 0;}
+  input,button{padding:6px 8px;margin:6px 4px;}
+  pre{background:#f6f6f6;padding:10px;border-radius:6px;white-space:pre-wrap;}
+  #qwrap{display:flex;gap:12px;align-items:center;}
+  #qtext{font-size:13px;color:#333;}
+</style>
+</head>
+<body>
+<h2>bi-coin (1 BIC = Rp 1.000)</h2>
+
+<div class="card">
+  <h3>create account</h3>
+  <input id="email" placeholder="student name or email">
+  <button onclick="register()">register</button>
+  <div id="qwrap" style="margin-top:10px">
+    <div id="qrcode"></div>
+    <div>
+      <div id="qtext">generated id: <span id="lastId">-</span></div>
+      <div style="font-size:12px;color:#666;margin-top:6px">you can copy the id or scan the QR. inputs accept either id or email.</div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h3>top up (input in rupiah)</h3>
+  <input id="topUser" placeholder="id or email">
+  <input id="topAmount" placeholder="amount (Rp), e.g. 5000">
+  <button onclick="topUp()">top up</button>
+</div>
+
+<div class="card">
+  <h3>transfer (input in BIC)</h3>
+  <input id="fromUser" placeholder="from id or email">
+  <input id="toUser" placeholder="to id or email">
+  <input id="transAmount" placeholder="amount (BIC), e.g. 5">
+  <button onclick="transfer()">send</button>
+</div>
+
+<div class="card">
+  <h3>check balance</h3>
+  <input id="checkUser" placeholder="id or email">
+  <button onclick="checkBalance()">check</button>
+  <div id="balance" style="margin-top:8px;font-weight:600"></div>
+</div>
+
+<div class="card">
+  <h3>transaction history (most recent first)</h3>
+  <pre id="history">no transactions yet</pre>
+</div>
+
+<script>
+/* simple in-browser demo
+   - users keyed by id: { email, balance (in BIC) }
+   - history array with readable entries
+   - findUserId accepts either id or email
+*/
+
+let users = {};   // id -> { email, balance }
+let history = []; // most recent first
+
+function genId(){
+  return Math.random().toString(36).substr(2,6);
+}
+
+function findUserId(key){
+  if(!key) return null;
+  key = key.trim();
+  if(users[key]) return key;           // direct id
+  const lower = key.toLowerCase();
+  for(const id of Object.keys(users)){
+    if(users[id].email.toLowerCase() === lower) return id;
+  }
+  return null;
+}
+
+function renderQRCode(id){
+  const wrap = document.getElementById('qrcode');
+  wrap.innerHTML = '';
+  new QRCode(wrap, { text: id, width: 100, height: 100 });
+  document.getElementById('lastId').innerText = id;
+}
+
+function register(){
+  const email = document.getElementById('email').value.trim();
+  if(!email){ alert('enter a name or email'); return; }
+  // check existing email
+  const exists = Object.values(users).some(u => u.email.toLowerCase() === email.toLowerCase());
+  if(exists){ alert('email/name already registered'); return; }
+  const id = genId();
+  users[id] = { email: email, balance: 0 }; // balance in BIC
+  renderQRCode(id);
+  alert('account created. id: ' + id + '\n(you can copy id or scan the QR)');
+  renderHistory();
+}
+
+function topUp(){
+  const userKey = document.getElementById('topUser').value.trim();
+  const id = findUserId(userKey);
+  if(!id){ alert('user not found (use id or registered email)'); return; }
+  const raw = document.getElementById('topAmount').value.replace(/[^0-9]/g, '');
+  const amtRp = parseInt(raw || '0', 10);
+  if(isNaN(amtRp) || amtRp <= 0){ alert('enter a valid rupiah amount'); return; }
+  const bic = Math.floor(amtRp / 1000); // 1 BIC = Rp 1000
+  if(bic <= 0){ alert('minimum top-up is Rp 1000 (gives 1 BIC)'); return; }
+  users[id].balance += bic;
+  history.unshift({
+    type: 'topup',
+    to: id,
+    rupiah: amtRp,
+    bic: bic,
+    time: new Date().toLocaleString()
+  });
+  renderHistory();
+  checkBalanceForId(id); // update display quickly
+}
+
+function transfer(){
+  const fromKey = document.getElementById('fromUser').value.trim();
+  const toKey = document.getElementById('toUser').value.trim();
+  const fromId = findUserId(fromKey);
+  const toId = findUserId(toKey);
+  if(!fromId || !toId){ alert('sender or recipient not found (use id or registered email)'); return; }
+  if(fromId === toId){ alert('cannot transfer to same account'); return; }
+  const amt = parseInt(document.getElementById('transAmount').value.replace(/[^0-9]/g, ''), 10);
+  if(isNaN(amt) || amt <= 0){ alert('enter a valid transfer amount in BIC'); return; }
+  if(users[fromId].balance < amt){ alert('insufficient funds'); return; }
+  users[fromId].balance -= amt;
+  users[toId].balance += amt;
+  history.unshift({
+    type: 'transfer',
+    from: fromId,
+    to: toId,
+    bic: amt,
+    time: new Date().toLocaleString()
+  });
+  renderHistory();
+  checkBalanceForId(fromId);
+  checkBalanceForId(toId);
+}
+
+function checkBalance(){
+  const key = document.getElementById('checkUser').value.trim();
+  const id = findUserId(key);
+  if(!id){ alert('user not found (use id or registered email)'); return; }
+  checkBalanceForId(id);
+}
+
+function checkBalanceForId(id){
+  const u = users[id];
+  const node = document.getElementById('balance');
+  node.innerText = `${u.email} — ${u.balance} BIC (Rp ${u.balance * 1000})`;
+}
+
+function renderHistory(){
+  const el = document.getElementById('history');
+  if(history.length === 0){ el.innerText = 'no transactions yet'; return; }
+  const lines = history.map(h => {
+    if(h.type === 'topup'){
+      return `${h.time} • TOPUP: ${users[h.to].email} +${h.bic} BIC (Rp ${h.rupiah})`;
+    } else if(h.type === 'transfer'){
+      return `${h.time} • TRANSFER: ${users[h.from].email} → ${users[h.to].email} (${h.bic} BIC)`;
+    } else {
+      return JSON.stringify(h);
+    }
+  });
+  el.innerText = lines.join('\n');
+}
+</script>
+</body>
+</html>
